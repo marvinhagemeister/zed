@@ -918,6 +918,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         None
     }
 
+    /// Current headroom when the compositor uses extended-linear sRGB.
+    /// None means application GPU images must use display-encoded RGB.
+    fn extended_dynamic_range_headroom(&self) -> Option<f32> {
+        None
+    }
+
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
 
     // Mobile platform methods.
@@ -1797,6 +1803,9 @@ pub trait InputHandler: 'static {
 /// The variables that can be configured when creating a new window
 #[derive(Debug)]
 pub struct WindowOptions {
+    /// Request color-managed extended-linear GPU presentation where supported.
+    /// Query the window's negotiated headroom before submitting linear images.
+    pub extended_dynamic_range: bool,
     /// Specifies the state and bounds of the window in screen coordinates.
     /// - `None`: Inherit the bounds.
     /// - `Some(WindowBounds)`: Open a window with corresponding state and its restore size.
@@ -1873,6 +1882,7 @@ pub struct WindowOptions {
 )]
 #[allow(missing_docs)]
 pub struct WindowParams {
+    pub extended_dynamic_range: bool,
     pub bounds: Bounds<Pixels>,
 
     /// The titlebar configuration of the window
@@ -1965,6 +1975,7 @@ impl WindowBounds {
 impl Default for WindowOptions {
     fn default() -> Self {
         Self {
+            extended_dynamic_range: false,
             window_bounds: None,
             titlebar: Some(TitlebarOptions {
                 title: Default::default(),

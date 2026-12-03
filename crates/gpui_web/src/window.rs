@@ -129,6 +129,7 @@ impl WebWindow {
         let max_texture_dimension = context.device.limits().max_texture_dimension_2d;
         let has_device_pixel_support = check_device_pixel_support();
         let renderer_config = WgpuSurfaceConfig {
+            extended_dynamic_range: false,
             size: Size {
                 width: DevicePixels(0),
                 height: DevicePixels(0),

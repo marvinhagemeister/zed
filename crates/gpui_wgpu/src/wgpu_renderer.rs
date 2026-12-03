@@ -52,7 +52,7 @@ fn least_common_multiple(left: u64, right: u64) -> u64 {
 struct GlobalParams {
     viewport_size: [f32; 2],
     premultiplied_alpha: u32,
-    pad: u32,
+    linear_output: u32,
 }
 
 // Paths include thin curves, histogram peaks, and color-wheel wedges. Downsampling
@@ -202,6 +202,8 @@ impl GpuImageSpriteInstance {
 }
 
 pub struct WgpuSurfaceConfig {
+    /// Opt in only when the platform tags the surface as extended-linear sRGB.
+    pub extended_dynamic_range: bool,
     pub size: Size<DevicePixels>,
     pub transparent: bool,
     /// Preferred presentation mode. When `Some`, the renderer will use this
@@ -211,6 +213,28 @@ pub struct WgpuSurfaceConfig {
     /// Mobile platforms may prefer `Mailbox` (triple-buffering) to avoid
     /// blocking in `get_current_texture()` during lifecycle transitions.
     pub preferred_present_mode: Option<wgpu::PresentMode>,
+}
+
+fn presentation_format(
+    formats: &[wgpu::TextureFormat],
+    extended: bool,
+) -> Option<wgpu::TextureFormat> {
+    use wgpu::TextureFormat::{Bgra8Unorm, Rgba8Unorm, Rgba16Float};
+    extended
+        .then_some(Rgba16Float)
+        .filter(|f| formats.contains(f))
+        .or_else(|| {
+            [Bgra8Unorm, Rgba8Unorm]
+                .into_iter()
+                .find(|f| formats.contains(f))
+        })
+        .or_else(|| {
+            formats
+                .iter()
+                .find(|f| !f.is_srgb() && **f != Rgba16Float)
+                .copied()
+        })
+        .or_else(|| formats.iter().find(|f| **f != Rgba16Float).copied())
 }
 
 struct WgpuPipelines {
@@ -443,22 +467,15 @@ impl WgpuRenderer {
         atlas: Arc<WgpuAtlas>,
     ) -> anyhow::Result<Self> {
         let surface_caps = surface.get_capabilities(&context.adapter);
-        let preferred_formats = [
-            wgpu::TextureFormat::Bgra8Unorm,
-            wgpu::TextureFormat::Rgba8Unorm,
-        ];
-        let surface_format = preferred_formats
-            .iter()
-            .find(|f| surface_caps.formats.contains(f))
-            .copied()
-            .or_else(|| surface_caps.formats.iter().find(|f| !f.is_srgb()).copied())
-            .or_else(|| surface_caps.formats.first().copied())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Surface reports no supported texture formats for adapter {:?}",
-                    context.adapter.get_info().name
-                )
-            })?;
+        let surface_format =
+            presentation_format(&surface_caps.formats, config.extended_dynamic_range).ok_or_else(
+                || {
+                    anyhow::anyhow!(
+                        "Surface reports no supported texture formats for adapter {:?}",
+                        context.adapter.get_info().name
+                    )
+                },
+            )?;
 
         let pick_alpha_mode =
             |preferences: &[wgpu::CompositeAlphaMode]| -> anyhow::Result<wgpu::CompositeAlphaMode> {
@@ -1369,6 +1386,11 @@ impl WgpuRenderer {
         self.dual_source_blending
     }
 
+    /// Whether this window negotiated the float extended-linear surface.
+    pub fn extended_dynamic_range(&self) -> bool {
+        self.surface_config.format == wgpu::TextureFormat::Rgba16Float
+    }
+
     pub fn gpu_specs(&self) -> GpuSpecs {
         GpuSpecs {
             is_software_emulated: self.adapter_info.device_type == wgpu::DeviceType::Cpu,
@@ -1485,7 +1507,7 @@ impl WgpuRenderer {
             } else {
                 0
             },
-            pad: 0,
+            linear_output: u32::from(self.extended_dynamic_range()),
         };
 
         let path_globals = GlobalParams {
@@ -2392,6 +2414,7 @@ impl WgpuRenderer {
         };
 
         let config = WgpuSurfaceConfig {
+            extended_dynamic_range: self.extended_dynamic_range(),
             size: gpui::Size {
                 width: gpui::DevicePixels(self.surface_config.width as i32),
                 height: gpui::DevicePixels(self.surface_config.height as i32),
@@ -2500,6 +2523,22 @@ mod tests {
             let device_pixel_in_target = PATH_INTERMEDIATE_SCALE;
             assert_eq!(device_pixel_in_target, 1.0);
         }
+    }
+
+    #[test]
+    fn extended_surface_requires_opt_in_and_supported_format() {
+        use wgpu::TextureFormat::{Bgra8Unorm, Rgba16Float};
+        assert_eq!(
+            presentation_format(&[Bgra8Unorm, Rgba16Float], true),
+            Some(Rgba16Float)
+        );
+        assert_eq!(
+            presentation_format(&[Bgra8Unorm, Rgba16Float], false),
+            Some(Bgra8Unorm)
+        );
+        assert_eq!(presentation_format(&[Bgra8Unorm], true), Some(Bgra8Unorm));
+        assert_eq!(presentation_format(&[Rgba16Float], false), None);
+        assert_eq!(presentation_format(&[], true), None);
     }
 
     #[test]

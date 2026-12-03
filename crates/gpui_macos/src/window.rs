@@ -766,6 +766,7 @@ impl MacWindow {
     pub fn open(
         handle: AnyWindowHandle,
         WindowParams {
+            extended_dynamic_range,
             bounds,
             titlebar,
             kind,
@@ -910,6 +911,7 @@ impl MacWindow {
                     native_view as *mut _,
                     bounds.size.map(|pixels| pixels.as_f32()),
                     false,
+                    extended_dynamic_range,
                 ),
                 request_frame_callback: None,
                 event_callback: None,
@@ -1770,6 +1772,25 @@ impl PlatformWindow for MacWindow {
 
     fn gpu_context(&self) -> Option<Arc<gpui::GpuContext>> {
         self.0.lock().renderer.gpu_context()
+    }
+
+    fn extended_dynamic_range_headroom(&self) -> Option<f32> {
+        let this = self.0.lock();
+        if !this.renderer.extended_dynamic_range() {
+            return None;
+        }
+        unsafe {
+            let screen: id = msg_send![this.native_window, screen];
+            if screen.is_null() {
+                return Some(1.0);
+            }
+            let value: f64 = msg_send![screen, maximumExtendedDynamicRangeColorComponentValue];
+            Some(if value.is_finite() {
+                (value as f32).clamp(1.0, 64.0)
+            } else {
+                1.0
+            })
+        }
     }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {

@@ -80,7 +80,7 @@ fn apply_contrast_and_gamma_correction3(sample: vec3<f32>, color: vec3<f32>, enh
 struct GlobalParams {
     viewport_size: vec2<f32>,
     premultiplied_alpha: u32,
-    pad: u32,
+    linear_output: u32,
 }
 
 struct GammaParams {
@@ -210,8 +210,8 @@ fn distance_from_clip_rect_transformed(unit_vertex: vec2<f32>, bounds: Bounds, c
 
 // https://gamedev.stackexchange.com/questions/92015/optimized-linear-to-srgb-glsl
 fn srgb_to_linear(srgb: vec3<f32>) -> vec3<f32> {
-    let cutoff = srgb < vec3<f32>(0.04045);
-    let higher = pow((srgb + vec3<f32>(0.055)) / vec3<f32>(1.055), vec3<f32>(2.4));
+    let cutoff = abs(srgb) < vec3<f32>(0.04045);
+    let higher = sign(srgb) * pow((abs(srgb) + vec3<f32>(0.055)) / vec3<f32>(1.055), vec3<f32>(2.4));
     let lower = srgb / vec3<f32>(12.92);
     return select(higher, lower, cutoff);
 }
@@ -224,8 +224,8 @@ fn srgb_to_linear_component(a: f32) -> f32 {
 }
 
 fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
-    let cutoff = linear < vec3<f32>(0.0031308);
-    let higher = vec3<f32>(1.055) * pow(linear, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    let cutoff = abs(linear) < vec3<f32>(0.0031308);
+    let higher = sign(linear) * (vec3<f32>(1.055) * pow(abs(linear), vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055));
     let lower = linear * vec3<f32>(12.92);
     return select(higher, lower, cutoff);
 }
@@ -393,7 +393,12 @@ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
 fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
     let alpha = color.a * alpha_factor;
     let multiplier = select(1.0, alpha, globals.premultiplied_alpha != 0u);
-    return vec4<f32>(color.rgb * multiplier, alpha);
+    return vec4<f32>(presentation_rgb(color.rgb) * multiplier, alpha);
+}
+
+fn presentation_rgb(encoded: vec3<f32>) -> vec3<f32> {
+    if globals.linear_output != 0u { return srgb_to_linear(encoded); }
+    return encoded;
 }
 
 
@@ -1143,6 +1148,10 @@ fn vs_path(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
 @fragment
 fn fs_path(input: PathVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, input.texture_coords);
+    // The path atlas remains encoded and premultiplied; convert after sampling.
+    if globals.linear_output != 0u && sample.a > 0.0 {
+        return vec4<f32>(presentation_rgb(sample.rgb / sample.a) * sample.a, sample.a);
+    }
     return sample;
 }
 
@@ -1467,5 +1476,6 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
         textureSampleLevel(t_cb_cr, s_surface, input.texture_position, 0.0).rg,
         1.0);
 
-    return ycbcr_to_RGB * y_cb_cr;
+    let color = ycbcr_to_RGB * y_cb_cr;
+    return vec4<f32>(presentation_rgb(color.rgb), color.a);
 }

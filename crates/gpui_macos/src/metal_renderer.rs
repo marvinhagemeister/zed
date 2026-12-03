@@ -50,6 +50,7 @@ pub(crate) unsafe fn new_renderer(
     _native_view: *mut c_void,
     _bounds: gpui::Size<f32>,
     transparent: bool,
+    _extended_dynamic_range: bool,
 ) -> Renderer {
     MetalRenderer::new(context, transparent)
 }

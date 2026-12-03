@@ -1507,6 +1507,7 @@ impl Window {
         cx: &mut App,
     ) -> Result<Self> {
         let WindowOptions {
+            extended_dynamic_range,
             window_bounds,
             titlebar,
             focus,
@@ -1538,6 +1539,7 @@ impl Window {
         let mut platform_window = cx.platform.open_window(
             handle,
             WindowParams {
+                extended_dynamic_range,
                 bounds: window_bounds.get_bounds(),
                 titlebar,
                 kind,
@@ -6281,6 +6283,12 @@ impl Window {
     /// epoch. Request a fresh snapshot after device-loss recovery.
     pub fn gpu_context(&self) -> Option<Arc<crate::GpuContext>> {
         self.platform_window.gpu_context()
+    }
+
+    /// Returns negotiated extended-linear sRGB headroom, with 1.0 at SDR white.
+    /// None means the compositor expects display-encoded RGB.
+    pub fn extended_dynamic_range_headroom(&self) -> Option<f32> {
+        self.platform_window.extended_dynamic_range_headroom()
     }
 
     /// Perform titlebar double-click action.

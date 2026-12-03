@@ -720,6 +720,7 @@ impl X11WindowState {
                     visual_id: visual.id,
                 };
                 let config = WgpuSurfaceConfig {
+                    extended_dynamic_range: false,
                     // Note: this has to be done after the GPU init, or otherwise
                     // the sizes are immediately invalidated.
                     size: query_render_extent(xcb, x_window)?,

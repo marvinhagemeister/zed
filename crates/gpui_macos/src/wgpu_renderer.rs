@@ -1,5 +1,5 @@
 use anyhow::Result;
-use cocoa::base::{YES, id};
+use cocoa::base::{NO, YES, id};
 use foreign_types::ForeignType;
 use gpui::{DevicePixels, Scene, Size};
 use gpui_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
@@ -53,6 +53,7 @@ pub(crate) unsafe fn new_renderer(
     native_view: *mut c_void,
     bounds: Size<f32>,
     transparent: bool,
+    extended_dynamic_range: bool,
 ) -> Renderer {
     let layer = MetalLayer::new();
     layer.set_opaque(!transparent);
@@ -68,6 +69,7 @@ pub(crate) unsafe fn new_renderer(
         native_view: native_view as usize,
     };
     let config = WgpuSurfaceConfig {
+        extended_dynamic_range,
         size: Size::new(
             DevicePixels((bounds.width * scale_factor as f32).round() as i32),
             DevicePixels((bounds.height * scale_factor as f32).round() as i32),
@@ -77,6 +79,7 @@ pub(crate) unsafe fn new_renderer(
     };
     let renderer = WgpuRenderer::new(context.clone(), &raw_view, config, None)
         .unwrap_or_else(|error| panic!("failed to initialize the GPUI wgpu renderer: {error:#}"));
+    configure_color_space(&layer, renderer.extended_dynamic_range());
     Renderer {
         renderer,
         context,
@@ -85,7 +88,27 @@ pub(crate) unsafe fn new_renderer(
     }
 }
 
+fn configure_color_space(layer: &MetalLayer, extended: bool) {
+    if extended {
+        use core_graphics::color_space::{CGColorSpace, kCGColorSpaceExtendedLinearSRGB};
+        let space = CGColorSpace::create_with_name(unsafe { kCGColorSpaceExtendedLinearSRGB })
+            .expect("extended-linear sRGB is a system color space");
+        unsafe {
+            let _: () = msg_send![layer.as_ptr(), setColorspace: space.as_ptr()];
+            let _: () = msg_send![layer.as_ptr(), setWantsExtendedDynamicRangeContent: YES];
+        }
+    } else {
+        unsafe {
+            let _: () = msg_send![layer.as_ptr(), setColorspace: std::ptr::null::<c_void>()];
+            let _: () = msg_send![layer.as_ptr(), setWantsExtendedDynamicRangeContent: NO];
+        }
+    }
+}
+
 impl Renderer {
+    pub(crate) fn extended_dynamic_range(&self) -> bool {
+        self.renderer.extended_dynamic_range()
+    }
     pub(crate) fn layer(&self) -> Option<&MetalLayerRef> {
         Some(&self.layer)
     }
@@ -117,6 +140,7 @@ impl Renderer {
                 log::error!("failed to recover the GPUI graphics device: {error:#}");
                 return;
             }
+            configure_color_space(&self.layer, self.renderer.extended_dynamic_range());
         }
         self.renderer.draw(scene);
     }
